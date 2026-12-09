@@ -1,72 +1,62 @@
-# Enterprise RAG Agent System (`mcptester`)
+# Enterprise RAG Agent
 
-## Vision & Purpose
-This project is a custom, Python-based autonomous **Company RAG (Retrieval-Augmented Generation) Agent** built from scratch. It serves as an intelligent core for internal employees, allowing them to instantly query company knowledge bases, automate repetitive workflows, and generate comprehensive reports. By leveraging the Model Context Protocol (MCP), the system maintains full control over data privacy, system design, and tool orchestration.
+This directory contains the Python API for Nexus, a tool-calling chat agent. It uses DeepSeek's OpenAI-compatible chat API, exposes an OpenAI-style streaming endpoint for the Next.js app, and can dispatch tool calls to local SQLite handlers or configured remote MCP servers.
 
-The agent, named **Nexus**, is an Enterprise Intelligence Agent designed to be professional, precise, and highly analytical. It operates on a strict ReAct (Reason + Act) loop, ensuring it never guesses and always consults the internal knowledge base for company data.
+## How it works
 
-## Core Architecture
-The system is structured around three primary pillars:
-1. **The RAG Engine (Python Backend):** A vector database (currently SQLite-based) and retrieval system capable of ingesting internal documents and performing semantic search.
-2. **The Agentic Orchestrator (ReAct):** The central logic loop that forces the LLM to Observe, Think, Act, and Observe again. It decides when to search the knowledge base and when to execute workflow tools.
-3. **The MCP Server Interface & Next.js Frontend:** A protocol layer that exposes the Python backend tools to external clients. A Next.js frontend provides a chat interface for employees to interact with the agent.
+1. The Next.js chat app sends conversation messages to `POST /v1/chat/completions`.
+2. The agent streams the model response. If the model requests tools, the agent dispatches each call and adds the result to the conversation before asking the model to continue.
+3. Local knowledge search reads text chunks from `project/sqlite.db`. Remote tool definitions and calls are loaded from `mcp_servers.json`.
 
-## Project Structure
-- `agent/`: The Python backend containing the FastAPI server, ReAct agent logic, and MCP tools.
-- `project/`: The Next.js frontend application providing the user interface.
-- `project.md`: Product Requirements Document outlining phases and tech stack.
-- `persona.md`: Defines the Nexus agent's persona and system prompts.
+The agent's local tools are:
 
-## Setup Instructions
+- `search_company_knowledge`: searches uploaded document chunks using SQLite `LIKE` matching.
+- `save_note_to_knowledge_base`: inserts a note into the same chunks table.
+- `generate_report`: returns a Markdown-style report summary; it does not persist a report.
 
-### 1. Python Backend (`agent/`)
-The backend is built with Python 3.11+, FastAPI, and the official MCP SDK.
+## Requirements
 
-1. Navigate to the agent directory:
-   ```bash
-   cd agent
-   ```
-2. Create and activate a virtual environment (optional but recommended):
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows use `venv\Scripts\activate`
-   ```
-3. Install dependencies:
-   ```bash
-   # If you use uv (recommended as per project.md)
-   uv pip install -r pyproject.toml # or install individual dependencies listed in pyproject.toml
+- Python 3.11 or newer
+- Node.js and pnpm, for initializing the shared SQLite database through the Next.js project
+- A DeepSeek API key
 
-   # Or using standard pip
-   pip install fastapi mcp openai pydantic python-dotenv sse-starlette uvicorn
-   ```
-4. Configure environment variables:
-   Create a `.env` file in the `agent/` directory based on `.env.example` (or set `DEEPSEEK_API_KEY`).
-5. Run the backend server:
-   ```bash
-   uvicorn main:app --reload --port 8000
-   ```
+## Local setup
 
-### 2. Next.js Frontend (`project/`)
-The frontend is a Next.js application using the Vercel AI SDK.
+From the repository root, install the web project's dependencies, create the SQLite tables, and add your DeepSeek key to `.env`:
 
-1. Navigate to the project directory:
-   ```bash
-   cd project
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Configure environment variables:
-   Create a `.env` file in the `project/` directory based on `.env.example`. You will need API keys for your chosen providers (e.g., OPENAI_API_KEY).
-4. Run the development server:
-   ```bash
-   npm run dev
-   ```
-5. Open your browser and navigate to `http://localhost:3000` to interact with the Nexus agent.
+```bash
+cd project
+pnpm install
+node init-db.js
+cd ..
+cp .env.example .env
+```
 
-## Tools Overview
-The agent is currently equipped with the following tools:
-- `search_company_knowledge`: Searches the internal SQLite knowledge base.
-- `generate_report`: Compiles retrieved data into structured Markdown reports.
-- `save_note_to_knowledge_base`: Saves new notes, policies, or decisions directly into the knowledge base for future retrieval.
+Set `DEEPSEEK_API_KEY` in the root `.env`. The agent loads this key with `python-dotenv` and sends requests to `https://api.deepseek.com` using the `deepseek-chat` model.
+
+Install and start the Python API:
+
+```bash
+cd agent
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .
+uvicorn main:app --reload --port 8000
+```
+
+The agent API is now available at `http://localhost:8000`. Its health check is `GET /health`. Start the web app separately from `project/` with `pnpm dev`; the frontend is configured to use the local agent API on port 8000.
+
+## Remote MCP tools
+
+Remote MCP servers are configured in `mcp_servers.json`. The client attempts the `/mcp/tools` and `/mcp/call` HTTP endpoints first, then falls back to MCP JSON-RPC requests. The included `remote_mcp_server.py` is a static demo server with sample weather and employee-directory tools. Run it in a second terminal from this directory:
+
+```bash
+source .venv/bin/activate
+python remote_mcp_server.py
+```
+
+It listens on port 8001, matching the `local_test_server` entry in the default config. Edit the config to add or remove servers. Keep real credentials out of source control; use a local, ignored configuration for any server requiring authentication.
+
+## Current scope
+
+This is an early prototype, not a production-ready semantic RAG system. Knowledge search is exact substring matching rather than vector similarity, and uploaded chunks currently have empty embeddings. The sample remote server returns fixed example data. The API does not implement user authentication or authorization, so keep it on a trusted local network and do not expose it publicly as-is.
